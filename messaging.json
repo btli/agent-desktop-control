@@ -1,0 +1,11 @@
+{
+  "whatsapp": ["WhatsApp", "https://web.whatsapp.com/"],
+  "line": ["LINE", "chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html"],
+  "messenger": ["Messenger", "https://www.messenger.com/"],
+  "instagram": ["Instagram", "https://www.instagram.com/direct/inbox/"],
+  "muse": ["Meta Muse", "https://muse.ai/"],
+  "telegram": ["Telegram", "https://web.telegram.org/"],
+  "slack": ["Slack", "https://app.slack.com/client"],
+  "messages": ["Google Messages", "https://messages.google.com/web/"],
+  "discord": ["Discord", "https://discord.com/app"]
+}

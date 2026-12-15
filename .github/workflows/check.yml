@@ -1,0 +1,24 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  controller:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test adapter with fake page targets
+        run: |
+          npm install --prefix ./tools --ignore-scripts chrome-devtools-mcp@1.16.0
+          src=tools/node_modules/chrome-devtools-mcp/out/Default/gen/src
+          cp mcp/scope-pages.mjs "$src/"
+          python3 mcp/scope-mcp.py "$src"
+          node mcp/test_scope.mjs "$src"
