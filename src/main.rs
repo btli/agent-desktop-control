@@ -1,7 +1,9 @@
 //! One supervised process per client. Kernel locks are shared across the desktop.
 mod browser;
 mod cdp;
+mod locks;
 mod proxy;
+mod x11;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -79,8 +81,36 @@ fn terminate(child: &mut Child) {
     }
 }
 
+/// If a foreground action is actively in flight when a human pauses the desktop,
+/// signal the shared `cua-driver` daemon (verified via `/proc/<pid>/comm`) so
+/// any mid-flight input stops immediately. Idle daemons are left running.
+fn interrupt_active_daemon(runtime: &Path) {
+    if !locks::fg_in_flight(runtime).unwrap_or(false) {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(runtime.join("cua-driver.pid")) else {
+        return;
+    };
+    let Ok(pid) = raw.trim().parse::<i32>() else {
+        return;
+    };
+    if pid <= 1 {
+        return;
+    }
+    let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) else {
+        return;
+    };
+    if !comm.trim().starts_with("cua-driver") {
+        return;
+    }
+    // SAFETY: `pid` is verified > 1 and matches a running `cua-driver` process.
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+}
+
 fn run(runtime: &Path, mut command: Command) -> Result<i32> {
-    let _lock = try_lock(&runtime.join("input.lock"), false)?;
+    let _lock = locks::acquire_fg(runtime, locks::FG_WAIT)?;
     ensure!(!paused(runtime), "Desktop paused for human use.");
     let mut child = command.spawn()?;
     while !STOP.load(Ordering::Relaxed) && !paused(runtime) {
@@ -111,11 +141,10 @@ fn launch(runtime: &Path, mode: &str, args: &[OsString]) -> Result<i32> {
         .spawn()?;
     let result = proxy::run(runtime, &mut child, session.as_mut());
     terminate(&mut child);
-    if let Some(mut session) = session {
-        let guard = try_lock(&runtime.join("input.lock"), true);
-        if let Err(error) = session.close(guard.is_ok() && !paused(runtime)) {
-            eprintln!("Temporary page cleanup deferred: {error:#}");
-        }
+    if let Some(mut session) = session
+        && let Err(error) = session.close(!paused(runtime))
+    {
+        eprintln!("Temporary page cleanup deferred: {error:#}");
     }
     result?;
     Ok(if STOP.load(Ordering::Relaxed) { 143 } else { 0 })
@@ -140,6 +169,7 @@ fn execute() -> Result<i32> {
         "pause" | "resume" | "toggle" | "status" if args.len() == 1 => {
             if action == "pause" || (action == "toggle" && !paused(&runtime)) {
                 File::create(&flag)?;
+                interrupt_active_daemon(&runtime);
             } else if matches!(action, "resume" | "toggle")
                 && let Err(error) = fs::remove_file(&flag)
                 && error.kind() != ErrorKind::NotFound
